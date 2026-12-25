@@ -255,9 +255,12 @@ class Device(object):
         try:
             if attribute is None:
                 attribute = self._attribute_file_open(name)
+            if hasattr(os, 'pread'):
+                value = os.pread(attribute.fileno(), 4096, 0)
             else:
                 attribute.seek(0)
-            return attribute, attribute.read().strip().decode()
+                value = attribute.read()
+            return attribute, value.strip().decode()
         except Exception as ex:
             self._raise_friendly_access_error(ex, name, None)
 
