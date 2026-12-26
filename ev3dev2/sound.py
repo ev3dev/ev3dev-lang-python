@@ -401,7 +401,7 @@ class Sound(object):
         if channel is None:
             channel = self._get_channel()
 
-        out = os.popen(['/usr/bin/amixer', 'get', channel]).read()
+        out = os.popen('/usr/bin/amixer get {0}'.format(channel)).read()
         m = re.search(r'\[(\d+)%\]', out)
         if m:
             return int(m.group(1))
