@@ -23,9 +23,11 @@
 # THE SOFTWARE.
 # -----------------------------------------------------------------------------
 
+import os
+import select
 import sys
 from ev3dev2.stopwatch import StopWatch
-from ev3dev2 import get_current_platform, is_micropython, library_load_warning_message
+from ev3dev2 import get_current_platform, is_micropython, library_load_warning_message, open_unbuffered
 from logging import getLogger
 
 # Import the button filenames, this is platform specific
@@ -62,6 +64,34 @@ class MissingButton(Exception):
     pass
 
 
+class ButtonEvents(object):
+    """
+    Waits until something happens on input devices. Every open file has its own
+    queue of events, so each wait needs its own ``ButtonEvents``.
+    """
+    # The kernel queues up to 64 events for a button device. An event has 16
+    # bytes, or 24 bytes on 64-bit systems.
+    _QUEUE_SIZE_BYTES = 64 * 24
+
+    def __init__(self, filenames):
+        self._files = [open_unbuffered(name) for name in filenames]
+        self._poll = select.poll()
+        for f in self._files:
+            self._poll.register(f.fileno(), select.POLLIN)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        for f in self._files:
+            f.close()
+
+    def wait(self, timeout_ms=-1):
+        for fd, _ in self._poll.poll(timeout_ms):
+            # Only the state of the buttons counts, not the events.
+            os.read(fd, self._QUEUE_SIZE_BYTES)
+
+
 class ButtonCommon(object):
     def __str__(self):
         return self.__class__.__name__
@@ -91,8 +121,49 @@ class ButtonCommon(object):
         """
         return set(self.buttons_pressed) == set(buttons)
 
-    def _wait(self, wait_for_button_press, wait_for_button_release, timeout_ms):
+    def _event_filenames(self):
+        """
+        Returns the input devices of the buttons.
+        """
         raise NotImplementedError()
+
+    def _wait(self, wait_for_button_press, wait_for_button_release, timeout_ms):
+        stopwatch = StopWatch()
+        stopwatch.start()
+
+        # wait_for_button_press/release can be a list of buttons or a string
+        # with the name of a single button.  If it is a string of a single
+        # button convert that to a list.
+        if isinstance(wait_for_button_press, str):
+            wait_for_button_press = [wait_for_button_press]
+
+        if isinstance(wait_for_button_release, str):
+            wait_for_button_release = [wait_for_button_release]
+
+        with ButtonEvents(self._event_filenames()) as events:
+            while True:
+                pressed = self.buttons_pressed
+
+                if (all(button in pressed for button in wait_for_button_press)
+                        and not any(button in pressed for button in wait_for_button_release)):
+                    return True
+
+                if timeout_ms is None:
+                    events.wait()
+                else:
+                    remaining_ms = int(timeout_ms - stopwatch.value_ms)
+                    if remaining_ms <= 0:
+                        return False
+                    events.wait(remaining_ms)
+
+    def process_forever(self):
+        """
+        Call ``process()`` each time a button changes.
+        """
+        with ButtonEvents(self._event_filenames()) as events:
+            while True:
+                events.wait()
+                self.process()
 
     def wait_for_pressed(self, buttons, timeout_ms=None):
         """
@@ -269,47 +340,8 @@ if is_micropython():  # noqa: C901
                     pressed.append(Button._BUTTON_TO_STRING[b])
             return pressed
 
-        def process_forever(self):
-            while True:
-                self.process()
-
-        def _wait(self, wait_for_button_press, wait_for_button_release, timeout_ms):
-            stopwatch = StopWatch()
-            stopwatch.start()
-
-            # wait_for_button_press/release can be a list of buttons or a string
-            # with the name of a single button.  If it is a string of a single
-            # button convert that to a list.
-            if isinstance(wait_for_button_press, str):
-                wait_for_button_press = [
-                    wait_for_button_press,
-                ]
-
-            if isinstance(wait_for_button_release, str):
-                wait_for_button_release = [
-                    wait_for_button_release,
-                ]
-
-            while True:
-                all_pressed = True
-                all_released = True
-                pressed = self.buttons_pressed
-
-                for button in wait_for_button_press:
-                    if button not in pressed:
-                        all_pressed = False
-                        break
-
-                for button in wait_for_button_release:
-                    if button in pressed:
-                        all_released = False
-                        break
-
-                if all_pressed and all_released:
-                    return True
-
-                if timeout_ms is not None and stopwatch.value_ms >= timeout_ms:
-                    return False
+        def _event_filenames(self):
+            return [Button._BUTTON_DEV]
 
 
 # python3 implementation
@@ -324,14 +356,6 @@ else:
     except ImportError:
         log.warning(library_load_warning_message("fcntl", "Button"))
 
-    try:
-        # This is a linux-specific module.
-        # It is required by the Button class, but failure to import it may be
-        # safely ignored if one just needs to run API tests on Windows.
-        import evdev
-    except ImportError:
-        log.warning(library_load_warning_message("evdev", "Button"))
-
     class ButtonBase(ButtonCommon):
         """
         Abstract button interface.
@@ -343,6 +367,10 @@ else:
             """
             Return our corresponding evdev device object
             """
+            # This takes over 7 seconds on the EV3, so load it only for the
+            # programs that ask for it.
+            import evdev
+
             devices = [evdev.InputDevice(fn) for fn in evdev.list_devices()]
 
             for device in devices:
@@ -351,10 +379,8 @@ else:
 
             raise Exception("%s: could not find evdev device '%s'" % (self, self.evdev_device_name))
 
-        def process_forever(self):
-            for event in self.evdev_device.read_loop():
-                if event.type == evdev.ecodes.EV_KEY:
-                    self.process()
+        def _event_filenames(self):
+            return [self.evdev_device.path]
 
     class ButtonEVIO(ButtonBase):
         """
@@ -411,44 +437,8 @@ else:
 
             return pressed
 
-        def _wait(self, wait_for_button_press, wait_for_button_release, timeout_ms):
-            stopwatch = StopWatch()
-            stopwatch.start()
-
-            # wait_for_button_press/release can be a list of buttons or a string
-            # with the name of a single button.  If it is a string of a single
-            # button convert that to a list.
-            if isinstance(wait_for_button_press, str):
-                wait_for_button_press = [
-                    wait_for_button_press,
-                ]
-
-            if isinstance(wait_for_button_release, str):
-                wait_for_button_release = [
-                    wait_for_button_release,
-                ]
-
-            for event in self.evdev_device.read_loop():
-                if event.type == evdev.ecodes.EV_KEY:
-                    all_pressed = True
-                    all_released = True
-                    pressed = self.buttons_pressed
-
-                    for button in wait_for_button_press:
-                        if button not in pressed:
-                            all_pressed = False
-                            break
-
-                    for button in wait_for_button_release:
-                        if button in pressed:
-                            all_released = False
-                            break
-
-                    if all_pressed and all_released:
-                        return True
-
-                    if timeout_ms is not None and stopwatch.value_ms >= timeout_ms:
-                        return False
+        def _event_filenames(self):
+            return self._file_cache.keys()
 
     class Button(ButtonEVIO, EV3ButtonCommon):
         """
