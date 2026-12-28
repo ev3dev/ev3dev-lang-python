@@ -1,0 +1,19 @@
+name: Package
+
+on:
+  push:
+    branches: [ev3dev-trixie]
+    tags: ['ev3dev-trixie/*']
+  pull_request:
+  workflow_dispatch: # dry run of a release
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    uses: ev3dev/.github/.github/workflows/debian-package.yml@v1
+    with:
+      use-ev3dev-archive: true
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
