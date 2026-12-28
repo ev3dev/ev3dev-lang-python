@@ -217,7 +217,7 @@ if is_micropython():  # noqa: C901
         return bool(bit)
 
     class ButtonBase(ButtonCommon):
-        pass
+        _state = set()
 
     class Button(ButtonCommon, EV3ButtonCommon):
         """
