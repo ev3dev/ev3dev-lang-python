@@ -99,6 +99,13 @@ def get_current_platform():
 
 
 # -----------------------------------------------------------------------------
+def open_unbuffered(path, mode='r'):
+    # MicroPython has no io.FileIO, but its binary files have no buffer.
+    if is_micropython():
+        return open(path, mode + 'b')
+    return io.FileIO(path, mode)
+
+
 def list_device_names(class_path, name_pattern, **kwargs):
     """
     This is a generator function that lists names of all devices matching the
@@ -121,7 +128,7 @@ def list_device_names(class_path, name_pattern, **kwargs):
 
     def matches(attribute, pattern):
         try:
-            with io.FileIO(attribute) as f:
+            with open_unbuffered(attribute) as f:
                 value = f.read().strip().decode()
         except Exception:
             return False
@@ -248,7 +255,7 @@ class Device(object):
         else:
             mode_str = 'r'
 
-        return io.FileIO(path, mode_str)
+        return open_unbuffered(path, mode_str)
 
     def _get_attribute(self, attribute, name):
         """Device attribute getter"""
