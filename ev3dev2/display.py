@@ -289,7 +289,7 @@ class Display(FbMem):
             self.mmap[:len(b)] = b
 
         elif self.var_info.bits_per_pixel == 32:
-            b = self._img.convert("RGB").tobytes("raw", "XRGB")
+            b = self._img.convert("RGB").tobytes("raw", "BGRX")
             self.mmap[:len(b)] = b
 
         else:
