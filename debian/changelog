@@ -1,3 +1,10 @@
+python-ev3dev2 (2.1.2) trixie; urgency=medium
+
+  * Display: fix update() if the screen memory is larger than the picture.
+  * Display: fix the order of the colors with 32 bits per pixel.
+
+ -- David Lechner <david@lechnology.com>  Tue, 29 Dec 2026 15:58:39 -0600
+
 python-ev3dev2 (2.1.1) trixie; urgency=medium
 
   [ Project516 ]
