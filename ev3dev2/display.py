@@ -285,10 +285,12 @@ class Display(FbMem):
             self.mmap[:len(b)] = b
 
         elif self.var_info.bits_per_pixel == 16:
-            self.mmap[:] = self._img_to_rgb565_bytes()
+            b = self._img_to_rgb565_bytes()
+            self.mmap[:len(b)] = b
 
         elif self.var_info.bits_per_pixel == 32:
-            self.mmap[:] = self._img.convert("RGB").tobytes("raw", "XRGB")
+            b = self._img.convert("RGB").tobytes("raw", "XRGB")
+            self.mmap[:len(b)] = b
 
         else:
             raise Exception("Not supported - platform %s with bits_per_pixel %s" %
