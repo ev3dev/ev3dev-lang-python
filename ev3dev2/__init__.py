@@ -42,6 +42,9 @@ except ImportError:
 if sys.version_info < (3, 4):
     raise SystemError('Must be using Python 3.4 or higher')
 
+# MicroPython does not have os.pread
+_HAS_PREAD = hasattr(os, 'pread')
+
 
 def is_micropython():
     return sys.implementation.name == "micropython"
@@ -262,9 +265,12 @@ class Device(object):
         try:
             if attribute is None:
                 attribute = self._attribute_file_open(name)
+            if _HAS_PREAD:
+                value = os.pread(attribute.fileno(), 4096, 0)
             else:
                 attribute.seek(0)
-            return attribute, attribute.read().strip().decode()
+                value = attribute.read()
+            return attribute, value.strip().decode()
         except Exception as ex:
             self._raise_friendly_access_error(ex, name, None)
 
